@@ -901,10 +901,16 @@ async function validateRegistration(user, studentId, clubIds, { boQuaDonIds = []
 
   // Nhiều lớp của CÙNG một CLB thì được (yêu cầu giáo vụ 11/09/2026: các lớp khác
   // ngày học). Vẫn chặn đăng ký trùng đúng một lớp và trùng khung giờ.
+  //
+  // Trùng giờ chỉ xét đơn CÙNG ĐỢT. Một năm có hai khóa theo học kỳ, và đơn học kỳ
+  // trước vẫn "còn hiệu lực" (đang học / học xong đều giữ chỗ — registration-status.mjs).
+  // Không lọc theo đợt thì em học Bóng rổ Thứ 3 16:15 ở học kỳ I không đăng ký được
+  // chính lớp đó ở học kỳ II: hệ thống báo trùng giờ với một lớp đã kết thúc. Đã đo
+  // được trên máy thử. Trùng ĐÚNG MỘT LỚP thì không cần lọc — mã lớp chỉ thuộc một đợt.
   for (const club of selected) {
     for (const current of existing) {
       if (current.id === club.id) issues.push({ type: "duplicate", clubId: club.id, message: `${club.name} đã có trong đăng ký hiện tại.` });
-      else if (intervalsOverlap(club, current)) issues.push({ type: "conflict", clubId: club.id, message: conflictMessage(club, current, { daDangKy: true }) });
+      else if (current.inPeriod && intervalsOverlap(club, current)) issues.push({ type: "conflict", clubId: club.id, message: conflictMessage(club, current, { daDangKy: true }) });
     }
   }
 
@@ -2165,7 +2171,9 @@ async function themHocSinhVaoLop({ actorUserId, classId, studentIds, trangThai, 
     const ca = catalog.classes.find((row) => row.id === don.classId);
     if (!donMoiEm.has(don.studentId)) donMoiEm.set(don.studentId, []);
     donMoiEm.get(don.studentId).push({
-      classId: don.classId, clubId: ca?.clubId || null, status: don.status, periodId: don.periodId,
+      // Đơn cũ có thể chưa gắn mã đợt; lớp thì luôn thuộc đúng một đợt, nên lấy theo lớp.
+      classId: don.classId, clubId: ca?.clubId || null, status: don.status,
+      periodId: don.periodId || ca?.periodId || null,
       dayOfWeek: ca?.dayOfWeek, startTime: ca?.startTime, endTime: ca?.endTime,
       scheduleLabel: ca?.scheduleLabel || "", clubName: catalog.clubs.find((item) => item.id === ca?.clubId)?.name || "",
     });

@@ -449,3 +449,42 @@ test("file không có cột mã hay họ tên thì báo rõ, không đoán bừa
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).hocSinh, []);
 });
+
+test("cổng phụ huynh: đơn học kỳ trước không còn chặn đăng ký học kỳ sau vì 'trùng giờ'", async () => {
+  // Lỗi có thật, đo được trước khi sửa: em học Bóng rổ Thứ 3 16:15 ở học kỳ I không
+  // đăng ký được chính lớp đó ở học kỳ II — hệ thống báo trùng giờ với một lớp đã kết thúc.
+  const catalog = await json("/api/admin/catalog", adminCookie);
+  const lopHK1 = catalog.classes.find((row) => row.id === "piano");
+  assert.ok(lopHK1, "thiếu lớp mẫu piano");
+
+  const nay = Date.now();
+  const taoDot = await request("/api/admin/periods", adminCookie, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Khóa sau (kiểm thử)", schoolYear: "2026-2027", term: "Học kỳ II",
+      openAt: new Date(nay - 86_400_000).toISOString(), closeAt: new Date(nay + 30 * 86_400_000).toISOString(),
+      status: "draft", maxClubsPerStudent: 3,
+    }),
+  });
+  assert.equal(taoDot.status, 201);
+  const { period: dotSau } = await taoDot.json();
+
+  const taoLop = await request("/api/admin/classes", adminCookie, {
+    method: "POST",
+    body: JSON.stringify({
+      clubId: lopHK1.clubId, periodId: dotSau.id, name: "Piano khóa sau", code: "PN-SAU",
+      dayOfWeek: lopHK1.dayOfWeek, startTime: lopHK1.startTime, endTime: lopHK1.endTime,
+      room: lopHK1.room, teacher: lopHK1.teacher, capacity: 20, fee: 0,
+    }),
+  });
+  assert.equal(taoLop.status, 201);
+  const { class: lopSau } = await taoLop.json();
+
+  // hs01 đang có đơn piano ở học kỳ I (dữ liệu mẫu). Thêm em vào lớp khóa sau phải được.
+  const them = await request(`/api/admin/classes/${lopSau.id}/hoc-sinh`, adminCookie, {
+    method: "POST", body: JSON.stringify({ studentIds: ["hs01"] }),
+  });
+  assert.equal(them.status, 200);
+  const ketCuc = (await them.json()).ketQua.ketQua[0];
+  assert.equal(ketCuc.ketCuc, "themDuoc", `không được chặn: ${ketCuc.thongBao}`);
+});

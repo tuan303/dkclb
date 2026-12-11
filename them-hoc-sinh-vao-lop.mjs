@@ -82,8 +82,15 @@ export function xetThemVaoLop({
     return { ketCuc: "daCoDon", thongBao: `${ten} đã có đơn ở lớp này rồi.` };
   }
 
-  // Trùng khung giờ với một lớp khác em đang học.
-  const trung = conHieuLuc.find((don) => intervalsOverlap(lop, don));
+  // Trùng khung giờ với một lớp khác em đang học — CHỈ xét đơn CÙNG ĐỢT.
+  //
+  // Một năm hai khóa theo học kỳ, và đơn học kỳ trước vẫn "còn hiệu lực" (đang học /
+  // học xong đều giữ chỗ). Không lọc theo đợt thì em học Bóng rổ Thứ 3 16:15 ở học kỳ I
+  // không vào được chính lớp đó ở học kỳ II: báo trùng giờ với một lớp đã kết thúc.
+  // Đơn cũ chưa gắn mã đợt thì coi như cùng đợt — thà chặn nhầm còn hơn xếp em vào hai
+  // lớp thật sự trùng giờ.
+  const cungDot = (don) => !lop.periodId || !don.periodId || don.periodId === lop.periodId;
+  const trung = conHieuLuc.filter(cungDot).find((don) => intervalsOverlap(lop, don));
   if (trung) {
     return {
       ketCuc: "trungGio",

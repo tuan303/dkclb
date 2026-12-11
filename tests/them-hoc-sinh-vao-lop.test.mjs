@@ -233,3 +233,38 @@ test("cùng một em xuất hiện hai lần trong file chỉ tính một", () =
   const ketQua = khopKhoaVoiDanhBa(["NSHM01", "Nguyễn Văn A"], danhBa);
   assert.equal(ketQua.khop.length, 1);
 });
+
+test("trùng giờ chỉ xét đơn CÙNG ĐỢT — em học kỳ I vào được chính lớp đó ở học kỳ II", () => {
+  // Một năm hai khóa theo học kỳ. Đơn học kỳ trước vẫn "còn hiệu lực" (đang học /
+  // học xong đều giữ chỗ), nên không lọc theo đợt là chặn luôn đường học tiếp.
+  const lopHK2 = { ...LOP, id: "l-hk2", periodId: "p2" };
+  const donHK1 = don("l-hk1", "c1", "hoc_xong", {
+    periodId: "p1", dayOfWeek: 2, startTime: "16:15", endTime: "17:30", clubName: "Bóng rổ",
+  });
+  assert.equal(
+    xetThemVaoLop({ hocSinh: em("1", "An", 3), lop: lopHK2, clb: {}, donCuaEm: [donHK1] }).ketCuc,
+    "themDuoc",
+  );
+});
+
+test("trùng giờ TRONG CÙNG đợt thì vẫn chặn", () => {
+  const lop = { ...LOP, periodId: "p1" };
+  const trung = don("l-khac", "c9", "confirmed", {
+    periodId: "p1", dayOfWeek: 2, startTime: "16:00", endTime: "17:00", clubName: "Piano",
+  });
+  assert.equal(xetThemVaoLop({ hocSinh: em("1", "An", 3), lop, clb: {}, donCuaEm: [trung] }).ketCuc, "trungGio");
+});
+
+test("đơn cũ chưa gắn mã đợt thì coi như cùng đợt — thà chặn nhầm còn hơn xếp trùng giờ thật", () => {
+  const lop = { ...LOP, periodId: "p2" };
+  const donCu = don("l-cu", "c9", "confirmed", {
+    periodId: null, dayOfWeek: 2, startTime: "16:00", endTime: "17:00", clubName: "Piano",
+  });
+  assert.equal(xetThemVaoLop({ hocSinh: em("1", "An", 3), lop, clb: {}, donCuaEm: [donCu] }).ketCuc, "trungGio");
+});
+
+test("trùng ĐÚNG một lớp vẫn chặn bất kể đợt — mã lớp chỉ thuộc một đợt", () => {
+  const lop = { ...LOP, periodId: "p2" };
+  const daCo = don(LOP.id, "c1", "confirmed", { periodId: "p1" });
+  assert.equal(xetThemVaoLop({ hocSinh: em("1", "An", 3), lop, clb: {}, donCuaEm: [daCo] }).ketCuc, "daCoDon");
+});
