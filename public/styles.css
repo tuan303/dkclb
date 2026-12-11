@@ -664,6 +664,22 @@ a.nav-link { text-decoration: none; }
 .them-hs-bc{margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff;border:1px solid var(--line,#e2e6ee);font-size:13px}
 .them-hs-bc ul{margin:6px 0 0;padding-left:18px}
 .them-hs-luu-y{color:var(--muted)}
+/* Phiếu khảo sát "học tiếp khóa sau" trên trang Tổng quan của phụ huynh. */
+.khao-sat-khoi{margin-top:0}
+.khao-sat-the{padding:18px 20px;border:1px solid var(--line,#e2e6ee);border-left:4px solid var(--do,#d21235);
+  border-radius:14px;background:#fff;margin-bottom:12px}
+.khao-sat-the.da-tra-loi{border-left-color:var(--xanh-la,#2da037)}
+.khao-sat-dau h3{margin:4px 0 6px;font-size:17px}
+.khao-sat-mo-ta{margin:0;color:var(--muted);font-size:13px;line-height:1.7}
+.khao-sat-nut{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.khao-sat-chon{padding:8px 14px;border:1px solid var(--line,#e2e6ee);border-radius:999px;background:#fff;
+  font:inherit;font-size:13px;color:inherit;cursor:pointer}
+.khao-sat-chon:hover:not(:disabled){border-color:var(--navy,#12264a)}
+.khao-sat-chon.active{background:var(--navy,#12264a);border-color:var(--navy,#12264a);color:#fff}
+.khao-sat-chon:disabled{opacity:.6;cursor:default}
+.khao-sat-da-ghi{margin:10px 0 0;font-size:13px;color:var(--muted)}
+/* Cảnh báo dưới ô gợi ý của màn Khảo sát học tiếp. */
+.ks-canh-bao{margin:6px 0 0;padding-left:16px;color:var(--muted);font-size:12px;line-height:1.6}
 @media print {
   /* Thứ tự quan trọng: bung khung ứng dụng ra trước… */
   .app-shell, .main-area, .page-content {

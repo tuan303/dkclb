@@ -71,6 +71,7 @@ test("xuất đủ mọi nhóm dữ liệu của hệ thống", async () => {
   assert.equal(schemaVersion, 1);
   assert.deepEqual(collections, [
     "users", "students", "parentStudents", "registrationPeriods", "clubCategories", "clubs",
+    "khaoSat", "khaoSatTraLoi",
     "clubClasses", "registrations", "supportRequests", "auditLogs", "classCounters",
   ]);
 });

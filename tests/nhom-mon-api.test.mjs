@@ -488,3 +488,66 @@ test("cổng phụ huynh: đơn học kỳ trước không còn chặn đăng k�
   const ketCuc = (await them.json()).ketQua.ketQua[0];
   assert.equal(ketCuc.ketCuc, "themDuoc", `không được chặn: ${ketCuc.thongBao}`);
 });
+
+test("khảo sát học tiếp: mở phiếu, phụ huynh trả lời, số liệu lên đúng", async () => {
+  // Lớp robotics trong dữ liệu mẫu; nâng sĩ số tối thiểu để hệ thống nói được đủ/thiếu.
+  await request("/api/admin/classes/robotics", adminCookie, {
+    method: "PATCH", body: JSON.stringify({ minCapacity: 2 }),
+  });
+  const tao = await request("/api/admin/khao-sat", adminCookie, {
+    method: "POST", body: JSON.stringify({ classId: "robotics", trangThai: "dang-mo" }),
+  });
+  assert.equal(tao.status, 201);
+  const { khaoSat } = await tao.json();
+  assert.equal(khaoSat.siSoToiThieu, 2, "ngưỡng phải được CHỤP lúc mở phiếu");
+
+  // Mở phiếu thứ hai cho cùng một lớp thì chặn.
+  const lanHai = await request("/api/admin/khao-sat", adminCookie, {
+    method: "POST", body: JSON.stringify({ classId: "robotics" }),
+  });
+  assert.equal(lanHai.status, 409);
+  assert.equal((await lanHai.json()).error.code, "KHAO_SAT_DA_CO");
+
+  const bang = await json("/api/admin/khao-sat", adminCookie);
+  const dong = bang.khaoSat.find((item) => item.id === khaoSat.id);
+  assert.ok(dong, "phiếu phải có trong bảng quản trị");
+  assert.equal(dong.trangThaiThat, "dang-mo");
+  // Màn này mở cho quyền danh-muc nên KHÔNG được lộ email phụ huynh.
+  for (const em of dong.soLieu.dong) assert.ok(!("email" in em), "bảng số liệu không được mang email");
+});
+
+test("phụ huynh chỉ trả lời được cho con mình, và chỉ khi phiếu đang mở", async () => {
+  const bang = await json("/api/admin/khao-sat", adminCookie);
+  const phieu = bang.khaoSat.find((item) => item.classId === "robotics");
+  assert.ok(phieu);
+
+  const nhaKhac = await request(`/api/khao-sat/${phieu.id}/tra-loi`, parentCookie, {
+    method: "POST", body: JSON.stringify({ studentId: "hs05", traLoi: "co" }),
+  });
+  assert.equal(nhaKhac.status, 403);
+
+  await request(`/api/admin/khao-sat/${phieu.id}`, adminCookie, {
+    method: "PATCH", body: JSON.stringify({ trangThai: "da-dong" }),
+  });
+  const daDong = await request(`/api/khao-sat/${phieu.id}/tra-loi`, parentCookie, {
+    method: "POST", body: JSON.stringify({ studentId: "hs01", traLoi: "co" }),
+  });
+  assert.equal(daDong.status, 409);
+  assert.equal((await daDong.json()).error.code, "KHAO_SAT_DA_DONG");
+});
+
+test("phụ huynh không nhìn thấy phiếu của lớp con mình không học", async () => {
+  const cua = await json("/api/khao-sat", parentCookie);
+  for (const phieu of cua.khaoSat) {
+    assert.ok(["hs01", "hs02"].includes(phieu.studentId), `lộ phiếu của học sinh ${phieu.studentId}`);
+  }
+});
+
+test("tài khoản nhà trường không dùng được đường trả lời của phụ huynh", async () => {
+  const bang = await json("/api/admin/khao-sat", adminCookie);
+  const phieu = bang.khaoSat[0];
+  const response = await request(`/api/khao-sat/${phieu.id}/tra-loi`, adminCookie, {
+    method: "POST", body: JSON.stringify({ studentId: "hs01", traLoi: "co" }),
+  });
+  assert.equal(response.status, 403);
+});

@@ -134,6 +134,24 @@ const EXPORT_QUERIES = {
       note: row.note || "", updatedAt: row.updated_at || null,
     }),
   },
+  khaoSat: {
+    sql: "SELECT id, class_id, period_id, period_sau, class_id_sau, si_so_toi_thieu, si_so_toi_da, mo_luc, dong_luc, trang_thai, ket_cuc, quyet_dinh_luc, ghi_chu, created_at, updated_at FROM khao_sat",
+    map: (row) => ({
+      id: row.id, classId: row.class_id, periodId: row.period_id, periodSau: row.period_sau || null,
+      classIdSau: row.class_id_sau || null, siSoToiThieu: toInt(row.si_so_toi_thieu), siSoToiDa: toInt(row.si_so_toi_da),
+      moLuc: row.mo_luc || null, dongLuc: row.dong_luc || null, trangThai: row.trang_thai,
+      ketCuc: row.ket_cuc, quyetDinhLuc: row.quyet_dinh_luc || null, ghiChu: row.ghi_chu || "",
+      createdAt: row.created_at, updatedAt: row.updated_at,
+    }),
+  },
+  khaoSatTraLoi: {
+    sql: "SELECT id, khao_sat_id, student_id, registration_id, parent_user_id, tra_loi, ghi_chu, luc FROM khao_sat_tra_loi",
+    map: (row) => ({
+      id: row.id, khaoSatId: row.khao_sat_id, studentId: row.student_id,
+      registrationId: row.registration_id || null, parentUserId: row.parent_user_id || null,
+      traLoi: row.tra_loi, ghiChu: row.ghi_chu || "", luc: row.luc,
+    }),
+  },
   clubCategories: {
     sql: "SELECT id, name, name_key, emoji, sort_order, active, updated_at FROM club_categories",
     map: (row) => ({
@@ -252,7 +270,8 @@ export async function createMysqlStore({ url, seed = null, encryptionKey, schema
 
     // Kiểm lại: thiếu bảng nào thì dừng ngay thay vì để lỗi lộ ra ở một truy vấn ngẫu nhiên sau này.
     const expected = ["users", "students", "parent_students", "registration_periods", "clubs",
-      "club_categories", "club_classes", "registrations", "support_requests", "sessions", "oauth_states", "audit_logs"];
+      "club_categories", "club_classes", "khao_sat", "khao_sat_tra_loi",
+      "registrations", "support_requests", "sessions", "oauth_states", "audit_logs"];
     const [tables] = await pool.query("SHOW TABLES");
     const present = new Set(tables.map((row) => String(Object.values(row)[0])));
     const missing = expected.filter((table) => !present.has(table));
@@ -982,6 +1001,57 @@ export async function createMysqlStore({ url, seed = null, encryptionKey, schema
           JSON.stringify(data.grades || []), toInt(data.sortOrder), data.active === false ? 0 : 1],
       );
       return { id: clubId, ...data };
+    },
+
+    async listKhaoSat() {
+      const rows = await query(`SELECT id, class_id, period_id, period_sau, class_id_sau, si_so_toi_thieu,
+        si_so_toi_da, mo_luc, dong_luc, trang_thai, ket_cuc, quyet_dinh_luc, ghi_chu, created_at, updated_at
+        FROM khao_sat ORDER BY created_at DESC`);
+      return rows.map((row) => ({
+        id: row.id, classId: row.class_id, periodId: row.period_id, periodSau: row.period_sau || null,
+        classIdSau: row.class_id_sau || null, siSoToiThieu: toInt(row.si_so_toi_thieu),
+        siSoToiDa: toInt(row.si_so_toi_da), moLuc: row.mo_luc || null, dongLuc: row.dong_luc || null,
+        trangThai: row.trang_thai, ketCuc: row.ket_cuc, quyetDinhLuc: row.quyet_dinh_luc || null,
+        ghiChu: row.ghi_chu || "", createdAt: row.created_at, updatedAt: row.updated_at,
+      }));
+    },
+
+    async listKhaoSatTraLoi() {
+      const rows = await query(`SELECT id, khao_sat_id, student_id, registration_id, parent_user_id,
+        tra_loi, ghi_chu, luc FROM khao_sat_tra_loi`);
+      return rows.map((row) => ({
+        id: row.id, khaoSatId: row.khao_sat_id, studentId: row.student_id,
+        registrationId: row.registration_id || null, parentUserId: row.parent_user_id || null,
+        traLoi: row.tra_loi, ghiChu: row.ghi_chu || "", luc: row.luc,
+      }));
+    },
+
+    async luuKhaoSat(ban) {
+      await query(`INSERT INTO khao_sat (id, class_id, period_id, period_sau, class_id_sau,
+        si_so_toi_thieu, si_so_toi_da, mo_luc, dong_luc, trang_thai, ket_cuc, quyet_dinh_luc,
+        ghi_chu, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE period_sau = VALUES(period_sau), class_id_sau = VALUES(class_id_sau),
+          si_so_toi_thieu = VALUES(si_so_toi_thieu), si_so_toi_da = VALUES(si_so_toi_da),
+          mo_luc = VALUES(mo_luc), dong_luc = VALUES(dong_luc), trang_thai = VALUES(trang_thai),
+          ket_cuc = VALUES(ket_cuc), quyet_dinh_luc = VALUES(quyet_dinh_luc),
+          ghi_chu = VALUES(ghi_chu), updated_at = VALUES(updated_at)`,
+        [ban.id, ban.classId, ban.periodId, ban.periodSau, ban.classIdSau, toInt(ban.siSoToiThieu),
+          toInt(ban.siSoToiDa), ban.moLuc, ban.dongLuc, ban.trangThai, ban.ketCuc, ban.quyetDinhLuc,
+          ban.ghiChu, ban.createdAt, ban.updatedAt]);
+      return ban;
+    },
+
+    /** Upsert theo (khao_sat_id, student_id): bấm hai lần không thành hai dòng. */
+    async ghiTraLoiKhaoSat(ban) {
+      await query(`INSERT INTO khao_sat_tra_loi (id, khao_sat_id, student_id, registration_id,
+        parent_user_id, tra_loi, ghi_chu, luc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE registration_id = VALUES(registration_id),
+          parent_user_id = VALUES(parent_user_id), tra_loi = VALUES(tra_loi),
+          ghi_chu = VALUES(ghi_chu), luc = VALUES(luc)`,
+        [ban.id, ban.khaoSatId, ban.studentId, ban.registrationId, ban.parentUserId,
+          ban.traLoi, ban.ghiChu, ban.luc]);
+      return ban;
     },
 
     async listClubCategories() {

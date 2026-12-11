@@ -155,6 +155,33 @@ Từ 10/11/2026, giao diện quản trị gọi thống nhất là **lớp** tha
 
 Nền Firestore (bản kế thừa) không có bảng này; máy chủ trả 501 với thông báo rõ thay vì vỡ. Danh mục nằm trong bản sao lưu (`clubCategories`); tệp sao lưu cũ không có khoá này vẫn khôi phục được bình thường.
 
+## Khảo sát "học tiếp khóa sau" (10/12/2026)
+
+Một năm hai khóa theo học kỳ. Gần cuối khóa, nhà trường mở phiếu cho **từng lớp**; phụ huynh trả lời ngay trong cổng. Đủ em thì khai giảng khóa tiếp theo, thiếu thì mở đăng ký cho phụ huynh mới.
+
+Luật tính toán nằm trọn ở `khao-sat.mjs`. Ba quyết định của nhà trường được khoá lại bằng test, vì sửa nhầm một trong ba là quyết định khai giảng dựa trên số sai:
+
+- **Quyết định theo TỪNG LỚP**, không gộp các lớp cùng CLB.
+- **"Chưa chắc" KHÔNG tính là học tiếp.** Phiếu có bốn lựa chọn: Có · Có nhưng cần đổi buổi · Chưa chắc · Không. Chỉ hai lựa chọn đầu được đếm vào "đủ".
+- **Ngưỡng sĩ số được CHỤP lúc mở phiếu**, không đọc sống từ `club_classes`: giáo vụ sửa lớp giữa chừng thì con số đổi dưới chân người đang quyết định. Cùng lý do `registrations` chụp `fee_snapshot`.
+
+Sĩ số tối thiểu mặc định của hệ thống là **0**, và nhập Excel không có cột thì cũng là 0 — nên phần lớn lớp trên dữ liệu thật chưa khai ngưỡng. Với ngưỡng 0 thì phép so nào cũng ra "đủ", kể cả khi không em nào trả lời, nên hệ thống **từ chối nói đủ hay thiếu** và bảo khai ngưỡng trước.
+
+Bảng số liệu tách **ba** cột chứ không hai: *đã trả lời* / *chưa trả lời* / *không liên hệ được* (em chưa có tài khoản phụ huynh liên kết). Gộp hai cột sau là đọc một lớp chưa ai nhận được phiếu thành "không ai muốn học tiếp" rồi đóng oan.
+
+Vài chốt khác, mỗi cái vá một lỗi đã đo được ở chỗ khác trong hệ thống:
+
+- `UNIQUE (khao_sat_id, student_id)` ở cả hai nền, ghi bằng upsert: phụ huynh bấm hai lần vì mạng chậm mà thành hai dòng là số liệu sai — đúng lỗi khiến `CHO_PHEP_NHAP_HANG_LOAT` bị khoá tới giờ.
+- `khao_sat_tra_loi` có khoá chính **một cột** (`id`): cơ chế phân trang của bản sao lưu đi theo `id`, khoá kép không qua được nó và bảng sẽ bị cắt im lặng ở trang đầu.
+- Phiếu chỉ hiện cho em **đang giữ chỗ** ở lớp đó, và phụ huynh chỉ trả lời được cho **con mình** (`parentOwnsStudent`).
+- Trạng thái thật đi theo **hạn trả lời**, không chỉ theo cờ trong bảng: giáo vụ mở phiếu rồi quên đóng là chuyện thường.
+- Bấm "Có" **không** tạo đơn ngay. Đơn chỉ sinh ra khi nhà trường đã quyết mở khóa tiếp — phụ huynh còn đổi ý được tới hạn, và cổng này không có nút huỷ đơn cho phụ huynh.
+- Thẻ khảo sát ở cổng phụ huynh **không phụ thuộc đợt đang mở**: đúng lúc cần hỏi thì đợt thường đã đóng và `/api/clubs` trả rỗng.
+
+Quyền: màn số liệu mở cho `danh-muc` (giáo vụ có), và **không trả email phụ huynh** — địa chỉ liên hệ là phạm vi của quyền cao hơn.
+
+Chưa làm: gửi email mời khảo sát và nhắc đóng phí, và nút quyết định tự dựng lớp khóa sau. Xem *Việc còn mở*.
+
 ## Thêm học sinh vào lớp từ màn Danh sách lớp CLB (10/11/2026)
 
 Màn này trước đây **cố ý** không có nút thêm tay: thêm tay là đi vòng qua kiểm tra sĩ số lẫn bước thu phí, và chỗ đó không có đơn nào để đối chiếu. Nhà trường cần thêm bù những em đăng ký ngoài cổng, nên nút đã mở lại — nhưng đúng những lo ngại đó được trả lời:

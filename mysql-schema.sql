@@ -150,6 +150,56 @@ CREATE TABLE IF NOT EXISTS club_classes (
   CONSTRAINT fk_club_classes_period FOREIGN KEY (period_id) REFERENCES registration_periods(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Phiếu khảo sát "con có học tiếp khóa sau không", MỘT phiếu cho MỘT lớp.
+--
+-- Nhà trường chốt quyết định theo TỪNG LỚP (10/12/2026), nên UNIQUE trên class_id:
+-- mở khảo sát hai lần cho một lớp là hai bộ số liệu cho cùng một quyết định.
+--
+-- si_so_toi_thieu / si_so_toi_da CHỤP LẠI lúc mở khảo sát, không đọc sống từ
+-- club_classes: giáo vụ sửa lớp giữa chừng thì ngưỡng đổi dưới chân người đang quyết
+-- định, giống lý do registrations chụp fee_snapshot.
+CREATE TABLE IF NOT EXISTS khao_sat (
+  id              VARCHAR(64)  NOT NULL,
+  class_id        VARCHAR(64)  NOT NULL,
+  period_id       VARCHAR(64)  NOT NULL,
+  period_sau      VARCHAR(64)      NULL,
+  class_id_sau    VARCHAR(64)      NULL,
+  si_so_toi_thieu INT          NOT NULL DEFAULT 0,
+  si_so_toi_da    INT          NOT NULL DEFAULT 0,
+  mo_luc          VARCHAR(32)      NULL,
+  dong_luc        VARCHAR(32)      NULL,
+  trang_thai      VARCHAR(16)  NOT NULL DEFAULT 'nhap',
+  ket_cuc         VARCHAR(24)  NOT NULL DEFAULT 'chua-quyet',
+  quyet_dinh_luc  VARCHAR(32)      NULL,
+  ghi_chu         VARCHAR(500)     NULL,
+  created_at      VARCHAR(32)  NOT NULL,
+  updated_at      VARCHAR(32)  NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_khao_sat_lop (class_id),
+  CONSTRAINT fk_khao_sat_lop FOREIGN KEY (class_id) REFERENCES club_classes(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Câu trả lời của phụ huynh. UNIQUE (khao_sat_id, student_id) vì bấm hai lần (mạng
+-- chậm) mà thành hai dòng là số liệu quyết định khai giảng sai — đúng lỗi đã đo được
+-- ở đường nhập hàng loạt và khiến nó bị khoá tới giờ.
+--
+-- Có cột id một mình làm khoá chính: cơ chế phân trang của bản sao lưu đi theo id,
+-- khoá kép không qua được nó và bảng sẽ bị cắt im lặng ở trang đầu.
+CREATE TABLE IF NOT EXISTS khao_sat_tra_loi (
+  id              VARCHAR(64)  NOT NULL,
+  khao_sat_id     VARCHAR(64)  NOT NULL,
+  student_id      VARCHAR(64)  NOT NULL,
+  registration_id VARCHAR(64)      NULL,
+  parent_user_id  VARCHAR(64)      NULL,
+  tra_loi         VARCHAR(16)  NOT NULL,
+  ghi_chu         VARCHAR(500)     NULL,
+  luc             VARCHAR(32)  NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_ks_tra_loi (khao_sat_id, student_id),
+  KEY idx_ks_tra_loi_ks (khao_sat_id),
+  CONSTRAINT fk_ks_tra_loi_ks FOREIGN KEY (khao_sat_id) REFERENCES khao_sat(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS registrations (
   id                VARCHAR(64)  NOT NULL,
   group_id          VARCHAR(64)  NOT NULL,

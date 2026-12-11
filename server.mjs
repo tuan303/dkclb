@@ -37,6 +37,10 @@ import {
   TOI_DA_MOI_LUOT, TOI_THIEU_TU_KHOA, chonPhuHuynh, docKhoaTuBang, khoiCuaLop, khopKhoaVoiDanhBa,
   lapKeHoachThemNhieu, timHocSinh, tinhHaGhiDanhSan,
 } from "./them-hoc-sinh-vao-lop.mjs";
+import {
+  KET_CUC, TRANG_THAI as KS_TRANG_THAI, TRA_LOI_TINH_LA_HOC_TIEP, dangNhanTraLoi, diaChiDungChung,
+  docGhiChu as docGhiChuKhaoSat, docTraLoi, lapSoLieu, trangThaiThat, xepTheoLucTraLoi, xetQuyetDinh,
+} from "./khao-sat.mjs";
 import { taoBieuMau } from "./bieu-mau.mjs";
 import { decideSchoolLogin } from "./school-login.mjs";
 import {
@@ -399,6 +403,34 @@ function initializeDatabase() {
       nguong_sap_du INTEGER NOT NULL DEFAULT 3,
       waitlist_enabled INTEGER NOT NULL DEFAULT 1,
       active INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS khao_sat (
+      id TEXT PRIMARY KEY,
+      class_id TEXT UNIQUE NOT NULL REFERENCES club_classes(id),
+      period_id TEXT NOT NULL,
+      period_sau TEXT,
+      class_id_sau TEXT,
+      si_so_toi_thieu INTEGER NOT NULL DEFAULT 0,
+      si_so_toi_da INTEGER NOT NULL DEFAULT 0,
+      mo_luc TEXT,
+      dong_luc TEXT,
+      trang_thai TEXT NOT NULL DEFAULT 'nhap',
+      ket_cuc TEXT NOT NULL DEFAULT 'chua-quyet',
+      quyet_dinh_luc TEXT,
+      ghi_chu TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS khao_sat_tra_loi (
+      id TEXT PRIMARY KEY,
+      khao_sat_id TEXT NOT NULL REFERENCES khao_sat(id),
+      student_id TEXT NOT NULL,
+      registration_id TEXT,
+      parent_user_id TEXT,
+      tra_loi TEXT NOT NULL,
+      ghi_chu TEXT,
+      luc TEXT NOT NULL,
+      UNIQUE (khao_sat_id, student_id)
     );
     CREATE TABLE IF NOT EXISTS registrations (
       id TEXT PRIMARY KEY,
@@ -2106,6 +2138,255 @@ async function saveClubRecord({ actorUserId, clubId, input }) {
   return { id: targetId, ...data };
 }
 
+// ───────── Khảo sát "con có học tiếp khóa sau không" (10/12/2026) ─────────
+//
+// Một năm hai khóa theo học kỳ. Gần cuối khóa, nhà trường mở phiếu cho từng LỚP; phụ
+// huynh trả lời ngay trong cổng. Đủ em thì khai giảng khóa tiếp theo, thiếu thì mở
+// đăng ký cho phụ huynh mới. Luật tính toán nằm ở khao-sat.mjs.
+
+function kiemNenHoTroKhaoSat() {
+  if (businessStore && typeof businessStore.listKhaoSat !== "function") {
+    throw httpError(501, "NEN_LUU_TRU_CHUA_HO_TRO",
+      "Nền lưu trữ đang dùng chưa hỗ trợ khảo sát học tiếp. Tính năng này làm cho MySQL.");
+  }
+}
+
+const COT_KHAO_SAT_SQLITE = `id, class_id AS classId, period_id AS periodId, period_sau AS periodSau,
+  class_id_sau AS classIdSau, si_so_toi_thieu AS siSoToiThieu, si_so_toi_da AS siSoToiDa,
+  mo_luc AS moLuc, dong_luc AS dongLuc, trang_thai AS trangThai, ket_cuc AS ketCuc,
+  quyet_dinh_luc AS quyetDinhLuc, ghi_chu AS ghiChu, created_at AS createdAt, updated_at AS updatedAt`;
+
+async function listKhaoSatRows() {
+  kiemNenHoTroKhaoSat();
+  if (businessStore) return businessStore.listKhaoSat();
+  return db.prepare(`SELECT ${COT_KHAO_SAT_SQLITE} FROM khao_sat ORDER BY created_at DESC`).all()
+    .map((row) => ({ ...row, siSoToiThieu: asInt(row.siSoToiThieu), siSoToiDa: asInt(row.siSoToiDa) }));
+}
+
+async function listTraLoiRows() {
+  kiemNenHoTroKhaoSat();
+  if (businessStore) return businessStore.listKhaoSatTraLoi();
+  return db.prepare(`SELECT id, khao_sat_id AS khaoSatId, student_id AS studentId,
+    registration_id AS registrationId, parent_user_id AS parentUserId, tra_loi AS traLoi,
+    ghi_chu AS ghiChu, luc FROM khao_sat_tra_loi`).all();
+}
+
+async function ghiKhaoSatVaoKho(ban) {
+  if (businessStore) return businessStore.luuKhaoSat(ban);
+  db.prepare(`INSERT INTO khao_sat (id, class_id, period_id, period_sau, class_id_sau, si_so_toi_thieu,
+    si_so_toi_da, mo_luc, dong_luc, trang_thai, ket_cuc, quyet_dinh_luc, ghi_chu, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET period_sau = excluded.period_sau, class_id_sau = excluded.class_id_sau,
+      si_so_toi_thieu = excluded.si_so_toi_thieu, si_so_toi_da = excluded.si_so_toi_da,
+      mo_luc = excluded.mo_luc, dong_luc = excluded.dong_luc, trang_thai = excluded.trang_thai,
+      ket_cuc = excluded.ket_cuc, quyet_dinh_luc = excluded.quyet_dinh_luc, ghi_chu = excluded.ghi_chu,
+      updated_at = excluded.updated_at`)
+    .run(ban.id, ban.classId, ban.periodId, ban.periodSau, ban.classIdSau, asInt(ban.siSoToiThieu),
+      asInt(ban.siSoToiDa), ban.moLuc, ban.dongLuc, ban.trangThai, ban.ketCuc, ban.quyetDinhLuc,
+      ban.ghiChu, ban.createdAt, ban.updatedAt);
+  return ban;
+}
+
+/**
+ * Ghi câu trả lời. Upsert theo (khao_sat_id, student_id): phụ huynh bấm hai lần vì
+ * mạng chậm mà thành hai dòng là số liệu quyết định khai giảng sai.
+ */
+async function ghiTraLoiVaoKho(ban) {
+  if (businessStore) return businessStore.ghiTraLoiKhaoSat(ban);
+  db.prepare(`INSERT INTO khao_sat_tra_loi (id, khao_sat_id, student_id, registration_id,
+    parent_user_id, tra_loi, ghi_chu, luc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(khao_sat_id, student_id) DO UPDATE SET registration_id = excluded.registration_id,
+      parent_user_id = excluded.parent_user_id, tra_loi = excluded.tra_loi,
+      ghi_chu = excluded.ghi_chu, luc = excluded.luc`)
+    .run(ban.id, ban.khaoSatId, ban.studentId, ban.registrationId, ban.parentUserId,
+      ban.traLoi, ban.ghiChu, ban.luc);
+  return ban;
+}
+
+/** Em đang giữ chỗ ở một lớp, kèm phụ huynh gắn được và email (để báo liên hệ được hay không). */
+function emDangHocCuaLop(classId, { donTheoLop, danhBaTheoId, phuHuynhTheoEm, emailTheoUser }) {
+  return (donTheoLop.get(classId) || []).map((don) => {
+    const parentUserId = don.parentUserId || phuHuynhTheoEm.get(don.studentId) || null;
+    return {
+      studentId: don.studentId,
+      ten: danhBaTheoId.get(don.studentId)?.name || "",
+      registrationId: don.id,
+      parentUserId,
+      email: parentUserId ? emailTheoUser.get(parentUserId) || "" : "",
+    };
+  });
+}
+
+/**
+ * Gom mọi thứ màn quản trị cần: phiếu, lớp, số liệu, gợi ý quyết định.
+ *
+ * KHÔNG trả địa chỉ email ra ngoài — chỉ trả cờ "liên hệ được". Màn này mở cho quyền
+ * danh-muc (giáo vụ có), còn email phụ huynh là phạm vi của quyền cao hơn.
+ */
+async function bangKhaoSat({ now = nowIso() } = {}) {
+  const [danhSach, traLoiTatCa, catalog, periods, danhBa, lienKet, don] = await Promise.all([
+    listKhaoSatRows(), listTraLoiRows(), adminCatalogData(), listPeriodRows(),
+    docDanhBaHocSinh(), docLienKetPhuHuynh(), rawRegistrationRows({}),
+  ]);
+  const danhBaTheoId = new Map(danhBa.map((em) => [em.id, em]));
+  const { theoHocSinh: phuHuynhTheoEm } = chonPhuHuynh(lienKet);
+  const emailTheoUser = new Map();
+  const donTheoLop = new Map();
+  for (const row of don) {
+    if (!holdsSeat(row.status)) continue;
+    if (!donTheoLop.has(row.classId)) donTheoLop.set(row.classId, []);
+    donTheoLop.get(row.classId).push(row);
+  }
+  const traLoiTheoPhieu = new Map();
+  for (const item of traLoiTatCa) {
+    if (!traLoiTheoPhieu.has(item.khaoSatId)) traLoiTheoPhieu.set(item.khaoSatId, []);
+    traLoiTheoPhieu.get(item.khaoSatId).push(item);
+  }
+
+  const rows = danhSach.map((khaoSat) => {
+    const lop = catalog.classes.find((item) => item.id === khaoSat.classId) || null;
+    const clb = lop ? catalog.clubs.find((item) => item.id === lop.clubId) : null;
+    const emDangHoc = emDangHocCuaLop(khaoSat.classId, { donTheoLop, danhBaTheoId, phuHuynhTheoEm, emailTheoUser });
+    const soLieu = lapSoLieu({ emDangHoc, traLoi: traLoiTheoPhieu.get(khaoSat.id) || [] });
+    return {
+      ...khaoSat,
+      trangThaiThat: trangThaiThat(khaoSat, now),
+      lop: lop ? { id: lop.id, ten: lop.name || "Lớp chính", ma: lop.code || "", lich: lop.scheduleLabel || "", clbTen: clb?.name || "" } : null,
+      dotTen: periods.find((item) => item.id === khaoSat.periodId)?.name || "",
+      dotSauTen: periods.find((item) => item.id === khaoSat.periodSau)?.name || "",
+      soLieu: { ...soLieu, dong: soLieu.dong.map(({ email, ...rest }) => rest) },
+      quyetDinh: xetQuyetDinh({
+        soLieu, siSoToiThieu: khaoSat.siSoToiThieu, siSoToiDa: khaoSat.siSoToiDa, khaoSat, now,
+      }),
+    };
+  });
+  return { khaoSat: rows, periods };
+}
+
+/** Phiếu đang mở của các con một phụ huynh, kèm câu trả lời đã ghi. */
+async function khaoSatChoPhuHuynh(user, { now = nowIso() } = {}) {
+  const [danhSach, traLoiTatCa, catalog, don] = await Promise.all([
+    listKhaoSatRows(), listTraLoiRows(), adminCatalogData(), rawRegistrationRows({ parentUserId: user.id }),
+  ]);
+  const dangMo = danhSach.filter((item) => dangNhanTraLoi(item, now));
+  if (!dangMo.length) return { khaoSat: [] };
+  const theoLop = new Map(dangMo.map((item) => [item.classId, item]));
+  const ketQua = [];
+  for (const row of don) {
+    if (!holdsSeat(row.status)) continue;
+    const khaoSat = theoLop.get(row.classId);
+    if (!khaoSat) continue;
+    const lop = catalog.classes.find((item) => item.id === khaoSat.classId) || null;
+    const clb = lop ? catalog.clubs.find((item) => item.id === lop.clubId) : null;
+    const lopSau = khaoSat.classIdSau ? catalog.classes.find((item) => item.id === khaoSat.classIdSau) : null;
+    const daTraLoi = traLoiTatCa.find((item) => item.khaoSatId === khaoSat.id && item.studentId === row.studentId);
+    ketQua.push({
+      id: khaoSat.id,
+      studentId: row.studentId,
+      registrationId: row.id,
+      clbTen: clb?.name || "",
+      lopTen: lop?.name || "Lớp chính",
+      lich: lop?.scheduleLabel || "",
+      dongLuc: khaoSat.dongLuc || null,
+      // Phí dự kiến lấy từ lớp khóa sau nếu đã dựng, không thì lấy lớp đang học.
+      phiDuKien: asInt((lopSau || lop)?.fee) + asInt((lopSau || lop)?.hocLieu),
+      phiTuLopSau: Boolean(lopSau),
+      traLoi: daTraLoi?.traLoi || null,
+      ghiChu: daTraLoi?.ghiChu || "",
+    });
+  }
+  return { khaoSat: ketQua };
+}
+
+/**
+ * Mở (hoặc sửa) phiếu khảo sát cho một lớp.
+ *
+ * Ngưỡng sĩ số được CHỤP lúc mở, không đọc sống: giáo vụ sửa lớp giữa chừng thì con
+ * số đổi dưới chân người đang quyết định mở hay đóng lớp.
+ */
+async function luuKhaoSatRecord({ actorUserId, khaoSatId, input }) {
+  const [danhSach, catalog, periods] = await Promise.all([listKhaoSatRows(), adminCatalogData(), listPeriodRows()]);
+  const dangCo = khaoSatId ? danhSach.find((item) => item.id === khaoSatId) : null;
+  if (khaoSatId && !dangCo) throw httpError(404, "KHAO_SAT_NOT_FOUND", "Không tìm thấy phiếu khảo sát.");
+
+  const classId = String(input.classId || dangCo?.classId || "");
+  const lop = catalog.classes.find((item) => item.id === classId);
+  if (!lop) throw httpError(404, "CLASS_NOT_FOUND", "Không tìm thấy lớp.");
+  if (!dangCo && danhSach.some((item) => item.classId === classId)) {
+    throw httpError(409, "KHAO_SAT_DA_CO", "Lớp này đã có phiếu khảo sát. Hãy sửa phiếu đang có thay vì mở phiếu thứ hai.");
+  }
+
+  const periodSau = String(input.periodSau || dangCo?.periodSau || "") || null;
+  if (periodSau && !periods.some((item) => item.id === periodSau)) {
+    throw httpError(404, "PERIOD_NOT_FOUND", "Đợt của khóa tiếp theo không tồn tại.");
+  }
+  if (periodSau && periodSau === lop.periodId) {
+    throw httpError(422, "DOT_SAU_TRUNG", "Đợt khóa tiếp theo phải khác đợt đang học.");
+  }
+
+  const trangThai = [KS_TRANG_THAI.nhap, KS_TRANG_THAI.dangMo, KS_TRANG_THAI.daDong]
+    .includes(input.trangThai) ? input.trangThai : (dangCo?.trangThai || KS_TRANG_THAI.nhap);
+  const timestamp = nowIso();
+  const ban = {
+    id: dangCo?.id || id("ks"),
+    classId,
+    periodId: lop.periodId,
+    periodSau,
+    classIdSau: dangCo?.classIdSau || null,
+    // Chụp lại mỗi lần MỞ phiếu, để nhà trường sửa sĩ số rồi mở lại là ăn số mới.
+    siSoToiThieu: dangCo && trangThai !== KS_TRANG_THAI.dangMo ? asInt(dangCo.siSoToiThieu) : asInt(lop.minCapacity),
+    siSoToiDa: dangCo && trangThai !== KS_TRANG_THAI.dangMo ? asInt(dangCo.siSoToiDa) : asInt(lop.capacity),
+    moLuc: input.moLuc ? new Date(input.moLuc).toISOString() : (dangCo?.moLuc || timestamp),
+    dongLuc: input.dongLuc ? new Date(input.dongLuc).toISOString() : (dangCo?.dongLuc || null),
+    trangThai,
+    ketCuc: dangCo?.ketCuc || KET_CUC.chuaQuyet,
+    quyetDinhLuc: dangCo?.quyetDinhLuc || null,
+    ghiChu: docGhiChuKhaoSat(input.ghiChu ?? dangCo?.ghiChu ?? ""),
+    createdAt: dangCo?.createdAt || timestamp,
+    updatedAt: timestamp,
+  };
+  if (ban.dongLuc && ban.moLuc && ban.dongLuc <= ban.moLuc) {
+    throw httpError(422, "HAN_KHONG_HOP_LE", "Hạn trả lời phải sau thời điểm mở phiếu.");
+  }
+  await ghiKhaoSatVaoKho(ban);
+  await writeAudit({
+    actorUserId, action: dangCo ? "UPDATE_KHAO_SAT" : "CREATE_KHAO_SAT", entityType: "khaoSat",
+    entityId: ban.id, before: dangCo || null, after: ban,
+  });
+  return ban;
+}
+
+/** Phụ huynh trả lời. Chỉ cho trả lời cho CON MÌNH, và chỉ khi em đang giữ chỗ ở lớp đó. */
+async function ghiTraLoiKhaoSatRecord({ user, khaoSatId, input }) {
+  const traLoi = docTraLoi(input.traLoi);
+  const ghiChu = docGhiChuKhaoSat(input.ghiChu);
+  const studentId = String(input.studentId || "");
+  const danhSach = await listKhaoSatRows();
+  const khaoSat = danhSach.find((item) => item.id === khaoSatId);
+  if (!khaoSat) throw httpError(404, "KHAO_SAT_NOT_FOUND", "Không tìm thấy phiếu khảo sát.");
+  if (!dangNhanTraLoi(khaoSat, nowIso())) {
+    throw httpError(409, "KHAO_SAT_DA_DONG", "Phiếu khảo sát đã đóng, không nhận thêm câu trả lời.");
+  }
+  const owns = businessStore
+    ? await businessStore.parentOwnsStudent(user.id, studentId)
+    : db.prepare("SELECT 1 FROM parent_students WHERE parent_user_id = ? AND student_id = ?").get(user.id, studentId);
+  if (!owns) throw httpError(403, "STUDENT_SCOPE", "Bạn không có quyền trả lời cho học sinh này.");
+
+  const don = (await rawRegistrationRows({ studentId })).find((row) => row.classId === khaoSat.classId && holdsSeat(row.status));
+  if (!don) throw httpError(409, "KHONG_HOC_LOP_NAY", "Con bạn không còn giữ chỗ ở lớp này.");
+
+  const ban = {
+    id: id("ksTl"), khaoSatId, studentId, registrationId: don.id,
+    parentUserId: user.id, traLoi, ghiChu, luc: nowIso(),
+  };
+  await ghiTraLoiVaoKho(ban);
+  await writeAudit({
+    actorUserId: user.id, action: "TRA_LOI_KHAO_SAT", entityType: "khaoSat", entityId: khaoSatId,
+    before: null, after: { studentId, traLoi, classId: khaoSat.classId },
+  });
+  return ban;
+}
+
 // ─────────────── Nhà trường tự thêm học sinh vào lớp (10/11/2026) ───────────────
 
 function kiemNenHoTroThemHocSinh() {
@@ -2802,6 +3083,7 @@ async function themPhuHuynh({ actorUserId, studentId, body }) {
 const BACKUP_SCHEMA_VERSION = 1;
 const BACKUP_COLLECTIONS = [
   "users", "students", "parentStudents", "registrationPeriods", "clubCategories", "clubs",
+  "khaoSat", "khaoSatTraLoi",
   "clubClasses", "registrations", "supportRequests", "auditLogs", "classCounters",
 ];
 const BACKUP_PAGE_SIZE = 500;
@@ -2841,6 +3123,20 @@ function sqliteBackupData() {
         id: row.id, name: row.name, schoolYear: row.school_year, term: row.term,
         openAt: row.open_at, closeAt: row.close_at, status: row.status,
         maxClubsPerStudent: asInt(row.max_clubs_per_student) || 3, note: row.note || "", updatedAt: row.updated_at || null,
+      })),
+    khaoSat: all("SELECT id, class_id, period_id, period_sau, class_id_sau, si_so_toi_thieu, si_so_toi_da, mo_luc, dong_luc, trang_thai, ket_cuc, quyet_dinh_luc, ghi_chu, created_at, updated_at FROM khao_sat")
+      .map((row) => ({
+        id: row.id, classId: row.class_id, periodId: row.period_id, periodSau: row.period_sau || null,
+        classIdSau: row.class_id_sau || null, siSoToiThieu: asInt(row.si_so_toi_thieu), siSoToiDa: asInt(row.si_so_toi_da),
+        moLuc: row.mo_luc || null, dongLuc: row.dong_luc || null, trangThai: row.trang_thai,
+        ketCuc: row.ket_cuc, quyetDinhLuc: row.quyet_dinh_luc || null, ghiChu: row.ghi_chu || "",
+        createdAt: row.created_at, updatedAt: row.updated_at,
+      })),
+    khaoSatTraLoi: all("SELECT id, khao_sat_id, student_id, registration_id, parent_user_id, tra_loi, ghi_chu, luc FROM khao_sat_tra_loi")
+      .map((row) => ({
+        id: row.id, khaoSatId: row.khao_sat_id, studentId: row.student_id,
+        registrationId: row.registration_id || null, parentUserId: row.parent_user_id || null,
+        traLoi: row.tra_loi, ghiChu: row.ghi_chu || "", luc: row.luc,
       })),
     clubCategories: all("SELECT id, name, name_key, emoji, sort_order, active, updated_at FROM club_categories")
       .map((row) => ({
@@ -3608,6 +3904,40 @@ const groupId = maTheoNgay("GR");
         result: { ...ketQua, groupId, trangThai, daThuPhi, haGhiDanhSan, dem: phanTich.dem },
       });
     });
+  }
+
+  if (method === "GET" && url.pathname === "/api/admin/khao-sat") {
+    await requireSchoolUser(req, CAP.danhMuc);
+    return sendJson(res, 200, await bangKhaoSat());
+  }
+
+  if (method === "POST" && url.pathname === "/api/admin/khao-sat") {
+    const user = await requireSchoolUser(req, CAP.danhMuc);
+    const khaoSat = await luuKhaoSatRecord({ actorUserId: user.id, khaoSatId: null, input: await readJson(req) });
+    return sendJson(res, 201, { khaoSat });
+  }
+
+  const khaoSatMatch = url.pathname.match(/^\/api\/admin\/khao-sat\/([^/]+)$/);
+  if (method === "PATCH" && khaoSatMatch) {
+    const user = await requireSchoolUser(req, CAP.danhMuc);
+    const khaoSat = await luuKhaoSatRecord({
+      actorUserId: user.id, khaoSatId: decodeURIComponent(khaoSatMatch[1]), input: await readJson(req),
+    });
+    return sendJson(res, 200, { khaoSat });
+  }
+
+  if (method === "GET" && url.pathname === "/api/khao-sat") {
+    const user = await requireUser(req, "parent");
+    return sendJson(res, 200, await khaoSatChoPhuHuynh(user));
+  }
+
+  const traLoiMatch = url.pathname.match(/^\/api\/khao-sat\/([^/]+)\/tra-loi$/);
+  if (method === "POST" && traLoiMatch) {
+    const user = await requireUser(req, "parent");
+    const daGhi = await ghiTraLoiKhaoSatRecord({
+      user, khaoSatId: decodeURIComponent(traLoiMatch[1]), input: await readJson(req),
+    });
+    return sendJson(res, 200, { traLoi: daGhi.traLoi, studentId: daGhi.studentId });
   }
 
   if (method === "GET" && url.pathname === "/api/admin/tim-hoc-sinh") {

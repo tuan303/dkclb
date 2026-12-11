@@ -3,6 +3,8 @@ const state = {
   // Thứ tự nhóm môn nhà trường khai báo, dùng để xếp hàng nút lọc ở cổng phụ huynh.
   nhomMonSapXep: [],
   khaiBao: null,
+  // Phiếu khảo sát "học tiếp khóa sau" đang mở cho các con của phụ huynh này.
+  khaoSat: [],
   role: "parent",
   page: "home",
   studentId: null,
@@ -90,6 +92,7 @@ const adminNav = [
   { id: "rosters", label: "Danh sách lớp CLB", icon: "users", cap: "danh-sach-van-hanh" },
   { section: "Quản trị" },
   { id: "reports", label: "Báo cáo & xuất file", icon: "chart", cap: "danh-sach-van-hanh" },
+  { id: "khaoSat", label: "Khảo sát học tiếp", icon: "clipboard", cap: "danh-muc" },
   { id: "hocSinh", label: "Thông tin học sinh", icon: "users", cap: "thong-tin-hoc-sinh" },
   { id: "accounts", label: "Tài khoản nhà trường", icon: "settings", cap: "quan-ly-tai-khoan" },
   { id: "structure", label: "Cấu trúc hệ thống", icon: "file" },
@@ -109,6 +112,7 @@ const pageMeta = {
   accounts: ["Tài khoản nhà trường", "Chỉ quản trị cao nhất truy cập được"],
   hocSinh: ["Thông tin học sinh", "Sửa SĐT và email phụ huynh"],
   khaiBao: ["Khai báo danh mục", "Nhóm môn và tên CLB"],
+  khaoSat: ["Khảo sát học tiếp", "Hỏi phụ huynh trước khi mở khóa sau"],
 };
 
 // Bản sao của registration-status.mjs cho phía trình duyệt: app.js được nạp bằng
@@ -325,10 +329,14 @@ async function hydrateRole() {
     const studentPayload = await api("/students");
     students = studentPayload.students.map(normalizeStudent);
     state.studentId = students.some((item) => item.id === state.studentId) ? state.studentId : students[0]?.id;
-    const [clubPayload, registrationPayload] = await Promise.all([
+    const [clubPayload, registrationPayload, khaoSatPayload] = await Promise.all([
       api(`/clubs?studentId=${encodeURIComponent(state.studentId)}`),
       api("/registrations"),
+      // Phiếu khảo sát KHÔNG phụ thuộc đợt đang mở: đúng lúc cần hỏi (gần hết khóa)
+      // thì đợt thường đã đóng, /api/clubs trả rỗng. Hỏng thì bỏ qua, cổng vẫn chạy.
+      api("/khao-sat").catch(() => ({ khaoSat: [] })),
     ]);
+    state.khaoSat = khaoSatPayload.khaoSat || [];
     clubs = clubPayload.clubs;
     state.nhomMonSapXep = clubPayload.nhomMon || [];
     state.period = clubPayload.period || null;
@@ -563,6 +571,7 @@ function renderPage() {
     accounts: renderSchoolAccounts,
     hocSinh: renderHocSinh,
     khaiBao: renderKhaiBao,
+    khaoSat: renderKhaoSatQuanTri,
   };
   $("#page-content").innerHTML = (pages[state.page] || renderParentHome)();
   bindPageEvents();
@@ -575,6 +584,7 @@ function renderParentHome() {
   const danhSach = danhMuc.filter((club) => nhom === "all" || club.category === nhom);
   const open = Boolean(state.period);
   return `
+    ${renderKhaoSat()}
     ${renderPeriodNotice()}
     <section class="hero">
       <div class="hero-content">
@@ -814,6 +824,72 @@ function renderPeriodSide() {
     <div class="period-line"><span>Hạn đăng ký</span><strong>${formatDateTime(countdown.period.closeAt)}</strong></div>
     <div class="progress-track"><span style="width:${countdown.progress}%"></span></div>
     <div class="period-foot"><span>${escapeHtml(countdown.period.term)} · ${escapeHtml(countdown.period.schoolYear)}</span><strong>${remainingLabel(countdown)}</strong></div></div>`;
+}
+
+const KS_LUA_CHON = [
+  ["co", "Có, học tiếp"],
+  ["doi-buoi", "Có, nhưng cần đổi buổi"],
+  ["chua-chac", "Chưa chắc"],
+  ["khong", "Không học tiếp"],
+];
+
+/**
+ * Phiếu khảo sát "con có học tiếp khóa sau không", hiện ngay đầu trang Tổng quan.
+ *
+ * Hiện cho MỌI con đang có phiếu mở, không chỉ con đang chọn: phụ huynh hai con mà
+ * chỉ thấy phiếu của một đứa thì đứa kia không ai trả lời, và nhà trường đọc thành
+ * "gia đình không muốn học tiếp".
+ */
+function renderKhaoSat() {
+  const ds = state.khaoSat || [];
+  if (!ds.length) return "";
+  return `<section class="section khao-sat-khoi">
+    ${ds.map((phieu) => {
+      const em = students.find((item) => item.id === phieu.studentId);
+      const daTraLoi = phieu.traLoi;
+      return `<div class="khao-sat-the ${daTraLoi ? "da-tra-loi" : ""}">
+        <div class="khao-sat-dau">
+          <span class="eyebrow">Khảo sát khóa tiếp theo</span>
+          <h3>${escapeHtml(em?.name || "Con")} có học tiếp <b>${escapeHtml(phieu.clbTen)}</b> không?</h3>
+          <p class="khao-sat-mo-ta">Lớp đang học: ${escapeHtml(phieu.lopTen)}${phieu.lich ? ` · ${escapeHtml(phieu.lich)}` : ""}.
+            ${phieu.phiDuKien ? `Học phí ${phiTuLopSauChu(phieu)}: <b>${formatMoney(phieu.phiDuKien)}</b>.` : ""}
+            ${phieu.dongLuc ? `Hạn trả lời: <b>${formatDateTime(phieu.dongLuc)}</b>.` : ""}</p>
+        </div>
+        <div class="khao-sat-nut">
+          ${KS_LUA_CHON.map(([giaTri, nhan]) => `<button class="khao-sat-chon ${daTraLoi === giaTri ? "active" : ""}"
+            data-ks-tra-loi="${escapeHtml(phieu.id)}" data-ks-em="${escapeHtml(phieu.studentId)}" data-ks-gia-tri="${giaTri}"
+            aria-pressed="${daTraLoi === giaTri}">${nhan}</button>`).join("")}
+        </div>
+        ${daTraLoi ? `<p class="khao-sat-da-ghi">Đã ghi nhận: <b>${escapeHtml(KS_LUA_CHON.find(([g]) => g === daTraLoi)?.[1] || daTraLoi)}</b>. Bấm lựa chọn khác để đổi câu trả lời${phieu.dongLuc ? " trước hạn" : ""}.</p>` : ""}
+      </div>`;
+    }).join("")}
+  </section>`;
+}
+
+/** Phí hiện trên phiếu là của lớp khóa sau nếu nhà trường đã dựng, không thì của lớp đang học. */
+function phiTuLopSauChu(phieu) {
+  return phieu.phiTuLopSau ? "khóa sau" : "khóa này (khóa sau có thể thay đổi)";
+}
+
+function bindKhaoSat() {
+  $$("[data-ks-tra-loi]").forEach((el) => el.addEventListener("click", async () => {
+    const { ksTraLoi: khaoSatId, ksEm: studentId, ksGiaTri: traLoi } = el.dataset;
+    const nhanCu = el.textContent;
+    el.disabled = true;
+    try {
+      await api(`/khao-sat/${encodeURIComponent(khaoSatId)}/tra-loi`, {
+        method: "POST", body: JSON.stringify({ studentId, traLoi }),
+      });
+      const phieu = (state.khaoSat || []).find((item) => item.id === khaoSatId && item.studentId === studentId);
+      if (phieu) phieu.traLoi = traLoi;
+      renderApp();
+      toast("Đã ghi nhận câu trả lời. Cảm ơn quý phụ huynh.", "success");
+    } catch (error) {
+      el.disabled = false;
+      el.textContent = nhanCu;
+      toast(error.message, "error");
+    }
+  }));
 }
 
 function renderPeriodNotice() {
@@ -3263,6 +3339,150 @@ function bindSuaLienHe(hocSinh) {
   });
 }
 
+// ──────────────── Khảo sát "học tiếp khóa sau" — màn quản trị ────────────────
+//
+// Quyết định theo TỪNG LỚP (nhà trường chốt 10/12/2026). Bảng số liệu tách BA cột
+// thay vì hai: "chưa trả lời" gộp chung với "không liên hệ được" là đọc một lớp chưa
+// ai nhận được phiếu thành "không ai muốn học tiếp" rồi đóng oan.
+
+function khaoSatQtState() {
+  state.khaoSatQt = state.khaoSatQt || null;
+  return state.khaoSatQt;
+}
+
+function renderKhaoSatQuanTri() {
+  return `<section class="section" style="margin-top:0">
+      <div class="section-head"><div><span class="eyebrow">Cuối khóa</span><h2>Khảo sát học tiếp</h2>
+      <p>Mở phiếu cho từng lớp sắp kết thúc. Phụ huynh trả lời ngay trong cổng; nhà trường nhìn số liệu rồi quyết định mở khóa tiếp hay mở đăng ký cho phụ huynh mới.</p></div>
+      <button class="button button-primary" data-ks-them>+ Mở khảo sát cho một lớp</button></div>
+    </section>
+    <section class="section panel" id="ks-bang">${renderKhaoSatBang()}</section>`;
+}
+
+function renderKhaoSatBang() {
+  const kb = khaoSatQtState();
+  if (!kb) return `<div class="panel-body"><p class="field-hint">Đang tải số liệu khảo sát…</p></div>`;
+  if (kb.loi) return `<div class="panel-body"><div class="inline-alert">${escapeHtml(kb.loi)}</div></div>`;
+  if (!kb.khaoSat.length) {
+    return `<div class="panel-body"><div class="empty-state"><h3>Chưa mở khảo sát nào</h3>
+      <p>Bấm <b>+ Mở khảo sát cho một lớp</b> để hỏi phụ huynh của một lớp sắp kết thúc.</p></div></div>`;
+  }
+  const than = kb.khaoSat.map((item) => {
+    const sl = item.soLieu;
+    const qd = item.quyetDinh;
+    const mauTrangThai = item.trangThaiThat === "dang-mo" ? "green" : item.trangThaiThat === "da-dong" ? "gold" : "";
+    const nhanTrangThai = item.trangThaiThat === "dang-mo" ? "Đang mở" : item.trangThaiThat === "da-dong" ? "Đã đóng" : "Nháp";
+    return `<tr>
+      <td><strong>${escapeHtml(item.lop?.clbTen || "—")}</strong><br>
+        <span class="roster-note">${escapeHtml(item.lop?.ten || "")}${item.lop?.ma ? ` · ${escapeHtml(item.lop.ma)}` : ""}${item.lop?.lich ? ` · ${escapeHtml(item.lop.lich)}` : ""}</span></td>
+      <td><span class="badge badge-${mauTrangThai}">${nhanTrangThai}</span>
+        ${item.dongLuc ? `<br><span class="roster-note">hạn ${escapeHtml(formatDateTime(item.dongLuc))}</span>` : ""}</td>
+      <td>${sl.soEm}</td>
+      <td><b>${sl.hocTiep}</b>${sl.doiBuoi ? `<br><span class="roster-note">${sl.doiBuoi} em xin đổi buổi</span>` : ""}</td>
+      <td>${sl.khong}</td>
+      <td>${sl.chuaChac}</td>
+      <td>${sl.chuaTraLoi}</td>
+      <td>${sl.khongLienHeDuoc ? `<span class="badge badge-gold">${sl.khongLienHeDuoc}</span>` : "0"}</td>
+      <td>${escapeHtml(qd.thongBao)}${qd.canhBao.length ? `<ul class="ks-canh-bao">${qd.canhBao.map((c) => `<li>${escapeHtml(c)}</li>`).join("")}</ul>` : ""}</td>
+      <td><button class="table-action" data-ks-sua="${escapeHtml(item.id)}">Sửa</button>
+        <button class="table-action" data-ks-doi-trang-thai="${escapeHtml(item.id)}" data-ks-toi="${item.trangThaiThat === "dang-mo" ? "da-dong" : "dang-mo"}">${item.trangThaiThat === "dang-mo" ? "Đóng" : "Mở"}</button></td>
+    </tr>`;
+  }).join("");
+
+  return `<div class="panel-head"><div><h3>${kb.khaoSat.length} phiếu khảo sát</h3>
+      <p>Cột <b>không liên hệ được</b> là số em chưa có tài khoản phụ huynh liên kết — gia đình các em đó không nhận được phiếu, nên đừng đọc thành "không muốn học tiếp".</p></div></div>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>CLB / lớp</th><th style="width:120px">Trạng thái</th><th style="width:70px">Đang học</th>
+        <th style="width:90px">Học tiếp</th><th style="width:70px">Không</th><th style="width:80px">Chưa chắc</th>
+        <th style="width:90px">Chưa trả lời</th><th style="width:110px">Không liên hệ được</th>
+        <th>Gợi ý</th><th style="width:120px">Thao tác</th></tr></thead>
+      <tbody>${than}</tbody></table></div>`;
+}
+
+async function taiKhaoSatQuanTri() {
+  try {
+    const duLieu = await api("/admin/khao-sat");
+    state.khaoSatQt = { khaoSat: duLieu.khaoSat, periods: duLieu.periods, loi: "" };
+  } catch (error) {
+    state.khaoSatQt = { khaoSat: [], periods: [], loi: error.message };
+  }
+  if (state.page !== "khaoSat" || !$("#ks-bang")) return;
+  $("#ks-bang").innerHTML = renderKhaoSatBang();
+  bindKhaoSatBang();
+}
+
+function bindKhaoSatQuanTri() {
+  if (state.page !== "khaoSat") return;
+  $("[data-ks-them]")?.addEventListener("click", () => moFormKhaoSat(null));
+  bindKhaoSatBang();
+  // Mỗi lần vào màn là tải lại: phụ huynh vẫn đang trả lời trong lúc này.
+  taiKhaoSatQuanTri();
+}
+
+function bindKhaoSatBang() {
+  $$("[data-ks-sua]").forEach((el) => el.addEventListener("click", () => moFormKhaoSat(el.dataset.ksSua)));
+  $$("[data-ks-doi-trang-thai]").forEach((el) => el.addEventListener("click", async () => {
+    el.disabled = true;
+    try {
+      await api(`/admin/khao-sat/${encodeURIComponent(el.dataset.ksDoiTrangThai)}`, {
+        method: "PATCH", body: JSON.stringify({ trangThai: el.dataset.ksToi }),
+      });
+      await taiKhaoSatQuanTri();
+      toast(el.dataset.ksToi === "dang-mo" ? "Đã mở khảo sát." : "Đã đóng khảo sát.", "success");
+    } catch (error) {
+      el.disabled = false;
+      toast(error.message, "error");
+    }
+  }));
+}
+
+function moFormKhaoSat(khaoSatId) {
+  const kb = khaoSatQtState();
+  const phieu = khaoSatId ? kb.khaoSat.find((item) => item.id === khaoSatId) : null;
+  const daCoPhieu = new Set(kb.khaoSat.map((item) => item.classId));
+  const lopChon = (state.catalog?.classes || [])
+    .filter((lop) => phieu ? lop.id === phieu.classId : !daCoPhieu.has(lop.id))
+    .map((lop) => {
+      const clb = state.catalog.clubs.find((item) => item.id === lop.clubId);
+      return `<option value="${escapeHtml(lop.id)}" ${phieu?.classId === lop.id ? "selected" : ""}>${escapeHtml(clb?.name || "")} · ${escapeHtml(lop.name || "Lớp chính")} · ${escapeHtml(lop.scheduleLabel || "")} (tối thiểu ${lop.minCapacity || 0})</option>`;
+    }).join("");
+  const dotChon = (kb.periods || [])
+    .map((dot) => `<option value="${escapeHtml(dot.id)}" ${phieu?.periodSau === dot.id ? "selected" : ""}>${escapeHtml(dot.name)}</option>`).join("");
+
+  showModal(`<div class="modal-head"><div><span class="eyebrow">${phieu ? "Chỉnh sửa" : "Mở mới"}</span><h2>Khảo sát học tiếp</h2></div>
+    <button class="icon-button" data-close-modal>${icon("x")}</button></div>
+    <div class="modal-body"><form id="ks-form" class="form-grid">
+      <label class="form-field form-span-2"><span>Lớp sắp kết thúc</span>
+        <select class="select-field" name="classId" ${phieu ? "disabled" : ""}>${lopChon || "<option value=''>Mọi lớp đều đã có phiếu</option>"}</select>
+        <small class="field-hint">Số trong ngoặc là sĩ số tối thiểu của lớp — ngưỡng để hệ thống nói đủ hay thiếu. Lớp chưa khai ngưỡng thì khai ở màn CLB &amp; lịch học trước.</small></label>
+      <label class="form-field"><span>Hạn trả lời</span><input type="datetime-local" name="dongLuc" value="${phieu?.dongLuc ? escapeHtml(phieu.dongLuc.slice(0, 16)) : ""}" /></label>
+      <label class="form-field"><span>Đợt của khóa tiếp theo</span>
+        <select class="select-field" name="periodSau"><option value="">— chưa chọn —</option>${dotChon}</select></label>
+      <label class="form-field form-span-2"><span>Ghi chú nội bộ</span><input name="ghiChu" value="${escapeHtml(phieu?.ghiChu || "")}" maxlength="500" /></label>
+      <label class="confirm-row form-span-2"><input type="checkbox" name="moNgay" ${!phieu || phieu.trangThaiThat === "dang-mo" ? "checked" : ""} /><span>Mở phiếu ngay cho phụ huynh</span></label>
+    </form><div id="form-error" class="form-error" role="alert"></div></div>
+    <div class="modal-foot"><button class="button button-secondary" data-close-modal>Hủy</button>
+    <button class="button button-primary" data-ks-luu="${escapeHtml(khaoSatId || "")}">${phieu ? "Lưu thay đổi" : "Mở khảo sát"}</button></div>`, { wide: true });
+
+  $("[data-ks-luu]").addEventListener("click", (event) => withBusyButton(event.currentTarget, "Đang lưu…", async () => {
+    const form = readForm("ks-form");
+    const than = {
+      classId: phieu?.classId || form.classId,
+      periodSau: form.periodSau || "",
+      ghiChu: form.ghiChu || "",
+      trangThai: form.moNgay ? "dang-mo" : "nhap",
+    };
+    if (form.dongLuc) than.dongLuc = new Date(form.dongLuc).toISOString();
+    if (!than.classId) throw Object.assign(new Error("Hãy chọn lớp cần khảo sát."), { code: "THIEU_LOP" });
+    await api(khaoSatId ? `/admin/khao-sat/${encodeURIComponent(khaoSatId)}` : "/admin/khao-sat", {
+      method: khaoSatId ? "PATCH" : "POST", body: JSON.stringify(than),
+    });
+    closeModal();
+    await taiKhaoSatQuanTri();
+    toast(khaoSatId ? "Đã lưu khảo sát." : "Đã mở khảo sát.", "success");
+  }));
+}
+
 // ─────────────────────────── Khai báo danh mục ───────────────────────────
 //
 // Màn này khai báo hai danh mục nền: NHÓM MÔN và TÊN CLB. Nó không dựng thêm bảng
@@ -4431,6 +4651,7 @@ function bindPageEvents() {
       toast(`Đã chọn ${student().name}.`);
     } catch (error) { toast(error.message, "error"); }
   }));
+  bindKhaoSat();
   $$('[data-add]').forEach(el => el.addEventListener("click", () => addToCart(el.dataset.add)));
   $$('[data-detail]').forEach(el => el.addEventListener("click", () => showDetail(el.dataset.detail)));
   $$("[data-detail-registration]").forEach((el) => el.addEventListener("click", () => openRegistrationDetail(el.dataset.detailRegistration)));
@@ -4567,6 +4788,7 @@ function bindPageEvents() {
   bindRosterResults();
   bindHocSinh();
   bindKhaiBao();
+  bindKhaoSatQuanTri();
   // Ô tìm kiếm nằm NGOÀI khối kết quả và không bao giờ được dựng lại: bộ gõ tiếng
   // Việt soạn chữ ngay trong phần tử đó, hủy nó giữa chừng là bộ gõ chèn lại cả cụm
   // vào cuối giá trị cũ. Đã đo bằng Chrome thật: gõ "mỹ thuật" ra

@@ -62,6 +62,9 @@ const THIEU_O_FIRESTORE_DA_BIET = [
   // Thêm học sinh vào lớp từ màn Danh sách lớp CLB (10/11/2026): cùng lý do,
   // server.mjs trả 501 qua kiemNenHoTroThemHocSinh.
   "themHocSinhVaoLop",
+  // Khảo sát học tiếp cuối khóa (10/12/2026): bảng mới, Firestore không có.
+  // server.mjs trả 501 qua kiemNenHoTroKhaoSat.
+  "listKhaoSat", "listKhaoSatTraLoi", "luuKhaoSat", "ghiTraLoiKhaoSat",
 ].sort();
 
 test("khoảng lệch giữa hai kho dữ liệu không được rộng thêm", () => {

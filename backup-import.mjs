@@ -31,13 +31,14 @@ const DERIVED_COLLECTIONS = new Set(["classCounters"]);
 
 const TRUNCATE_ORDER = [
   "audit_logs", "support_requests", "registrations", "parent_students",
-  "sessions", "oauth_states", "club_classes", "clubs", "club_categories", "students", "users", "registration_periods",
+  "sessions", "oauth_states", "khao_sat_tra_loi", "khao_sat", "club_classes", "clubs", "club_categories",
+  "students", "users", "registration_periods",
 ];
 
 // Danh mục nhóm môn ra đời sau, nên nó là TUỲ CHỌN khi nạp: tệp sao lưu nhà trường
 // đã cất trước đó không có khoá này, và đưa nó vào IMPORT_ORDER sẽ làm validateBackup
 // từ chối chính những tệp cũ mà người ta cần khôi phục nhất.
-const OPTIONAL_COLLECTIONS = ["clubCategories"];
+const OPTIONAL_COLLECTIONS = ["clubCategories", "khaoSat", "khaoSatTraLoi"];
 
 // Thứ tự nạp thật: danh mục nhóm môn đi trước clubs cho dễ đọc nhật ký, nó không có
 // khoá ngoại nên đặt ở đâu cũng chạy.
@@ -110,6 +111,20 @@ const INSERTS = {
     values: (row) => [row.id, text(row.name, 190), text(row.schoolYear, 32) || "", text(row.term, 64) || "",
       row.openAt, row.closeAt, row.status || "draft", int(row.maxClubsPerStudent) || 3,
       text(row.note, 500), text(row.updatedAt, 32)],
+  },
+  khaoSat: {
+    sql: `INSERT INTO khao_sat (id, class_id, period_id, period_sau, class_id_sau, si_so_toi_thieu, si_so_toi_da, mo_luc, dong_luc, trang_thai, ket_cuc, quyet_dinh_luc, ghi_chu, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    values: (row) => [row.id, row.classId, row.periodId, text(row.periodSau, 64), text(row.classIdSau, 64),
+      int(row.siSoToiThieu), int(row.siSoToiDa), text(row.moLuc, 32), text(row.dongLuc, 32),
+      text(row.trangThai, 16) || "nhap", text(row.ketCuc, 24) || "chua-quyet", text(row.quyetDinhLuc, 32),
+      text(row.ghiChu, 500), row.createdAt || new Date().toISOString(), row.updatedAt || new Date().toISOString()],
+  },
+  khaoSatTraLoi: {
+    sql: `INSERT INTO khao_sat_tra_loi (id, khao_sat_id, student_id, registration_id, parent_user_id, tra_loi, ghi_chu, luc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    values: (row) => [row.id, row.khaoSatId, row.studentId, text(row.registrationId, 64),
+      text(row.parentUserId, 64), text(row.traLoi, 16), text(row.ghiChu, 500),
+      row.luc || new Date().toISOString()],
   },
   clubCategories: {
     sql: `INSERT INTO club_categories (id, name, name_key, emoji, sort_order, active, updated_at)
